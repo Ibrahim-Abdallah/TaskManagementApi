@@ -1,3 +1,4 @@
 <Solution>
-  <Project Path="TaskManagementApi/TaskManagementApi.csproj" />
+  <Project Path="src/TaskManagementApi/TaskManagementApi.csproj" />
+  <Project Path="tests/TaskManagementApi.Tests/TaskManagementApi.Tests.csproj" />
 </Solution>
