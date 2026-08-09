@@ -37,7 +37,7 @@ Use:
 - **Entity Framework Core 10**
 - **SQL Server**
 - **JWT Bearer Authentication**
-- **Swagger / OpenAPI**
+- **ASP.NET Core built-in OpenAPI** with an interactive API documentation UI
 - **FluentValidation** for request validation
 - **xUnit** for automated tests
 
@@ -677,15 +677,17 @@ Prefer `CreatedAtAction` when appropriate.
 
 ---
 
-# 19. Swagger / OpenAPI
+# 19. OpenAPI / Interactive API Documentation
 
-Configure Swagger/OpenAPI.
+Use ASP.NET Core's built-in OpenAPI support as the API document generator.
+
+Add an interactive API documentation UI suitable for .NET 10 (for example Scalar or Swagger UI), without replacing the built-in OpenAPI document generation unless there is a clear technical reason.
 
 Requirements:
 
 - Document endpoints.
 - Add JWT Bearer authentication support.
-- Swagger UI must allow entering a JWT token.
+- The interactive API UI must allow entering a JWT Bearer token.
 - Protected endpoints should show authentication requirements.
 - Add useful endpoint summaries/descriptions where practical.
 
@@ -943,7 +945,7 @@ TaskManagementApi/
 ├── README.md
 ├── PROJECT_PLAN.md
 ├── .gitignore
-└── TaskManagementApi.sln
+└── TaskManagementApi.slnx
 ```
 
 The repository should be understandable without opening every source file.
@@ -1022,10 +1024,12 @@ Use the following phases.
 
 ## Phase 1 — Foundation
 
-Create:
+Preserve the existing Visual Studio solution and Web API project. The repository currently uses the modern `.slnx` solution format; do not create a duplicate `.sln` file unless explicitly requested.
 
-- Solution
-- Web API project
+Create or configure:
+
+- Existing solution (`TaskManagementApi.slnx`)
+- Existing Web API project
 - Test project
 - Folder structure
 - Required NuGet packages
