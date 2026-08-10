@@ -66,7 +66,13 @@ public sealed class AuthenticationTests
 
         Assert.NotNull(response);
         Assert.False(string.IsNullOrWhiteSpace(response.AccessToken));
+        Assert.False(string.IsNullOrWhiteSpace(response.RefreshToken));
         Assert.True(response.ExpiresAtUtc > DateTime.UtcNow);
+        var persisted = await dbContext.RefreshTokens.SingleAsync();
+        var tokenService = CreateTokenService();
+        Assert.NotEqual(response.RefreshToken, persisted.TokenHash);
+        Assert.Equal(tokenService.HashRefreshToken(response.RefreshToken), persisted.TokenHash);
+        Assert.InRange(persisted.ExpiresAtUtc, DateTime.UtcNow.AddDays(7).AddMinutes(-1), DateTime.UtcNow.AddDays(7).AddMinutes(1));
     }
 
     [Fact]
@@ -115,6 +121,88 @@ public sealed class AuthenticationTests
     }
 
     [Fact]
+    public void RefreshToken_GenerationIsRandomHighEntropyAndHashingIsDeterministic()
+    {
+        var service = CreateTokenService();
+        var first = service.CreateRefreshToken();
+        var second = service.CreateRefreshToken();
+
+        Assert.NotEqual(first.Token, second.Token);
+        Assert.True(first.Token.Length >= 80);
+        Assert.Equal(service.HashRefreshToken(first.Token), service.HashRefreshToken(first.Token));
+        Assert.Equal(first.TokenHash, service.HashRefreshToken(first.Token));
+        Assert.NotEqual(first.Token, first.TokenHash);
+    }
+
+    [Fact]
+    public async Task Refresh_ReplacementTokenCanRotateAgainAndEarlierTokensRemainRevoked()
+    {
+        await using var dbContext = CreateDbContext();
+        var service = CreateAuthService(dbContext);
+        await service.RegisterAsync(RegisterRequest("Rotate", "User", "rotate@example.com"));
+        var login = await service.LoginAsync(new LoginRequest("rotate@example.com", "StrongPassword123!"));
+        var tokenService = CreateTokenService();
+        var tokenAHash = tokenService.HashRefreshToken(login!.RefreshToken);
+
+        var firstRefresh = await service.RefreshTokenAsync(new RefreshTokenRequest(login.RefreshToken));
+        Assert.NotNull(firstRefresh);
+        var tokenBHash = tokenService.HashRefreshToken(firstRefresh.RefreshToken);
+
+        var secondRefresh = await service.RefreshTokenAsync(new RefreshTokenRequest(firstRefresh.RefreshToken));
+
+        Assert.NotNull(secondRefresh);
+        Assert.False(string.IsNullOrWhiteSpace(secondRefresh.AccessToken));
+        Assert.NotEqual(firstRefresh.RefreshToken, secondRefresh.RefreshToken);
+        var tokenCHash = tokenService.HashRefreshToken(secondRefresh.RefreshToken);
+        var tokenA = await dbContext.RefreshTokens.SingleAsync(token => token.TokenHash == tokenAHash);
+        var tokenB = await dbContext.RefreshTokens.SingleAsync(token => token.TokenHash == tokenBHash);
+        var tokenC = await dbContext.RefreshTokens.SingleAsync(token => token.TokenHash == tokenCHash);
+        Assert.NotNull(tokenA.RevokedAtUtc);
+        Assert.Equal(tokenB.Id, tokenA.ReplacedByTokenId);
+        Assert.NotNull(tokenB.RevokedAtUtc);
+        Assert.Equal(tokenC.Id, tokenB.ReplacedByTokenId);
+        Assert.Null(tokenC.RevokedAtUtc);
+        Assert.Null(await service.RefreshTokenAsync(new RefreshTokenRequest(login.RefreshToken)));
+    }
+
+    [Fact]
+    public async Task Refresh_RejectsExpiredRevokedAndUnknownTokens()
+    {
+        await using var dbContext = CreateDbContext();
+        var service = CreateAuthService(dbContext);
+        await service.RegisterAsync(RegisterRequest("Inactive", "User", "inactive@example.com"));
+        var user = await dbContext.Users.SingleAsync();
+        var tokenService = CreateTokenService();
+        var expiredRaw = "expired-refresh-token";
+        var revokedRaw = "revoked-refresh-token";
+        dbContext.RefreshTokens.AddRange(
+            StoredToken(user.Id, tokenService.HashRefreshToken(expiredRaw), DateTime.UtcNow.AddDays(-1)),
+            StoredToken(user.Id, tokenService.HashRefreshToken(revokedRaw), DateTime.UtcNow.AddDays(1), DateTime.UtcNow));
+        await dbContext.SaveChangesAsync();
+
+        Assert.Null(await service.RefreshTokenAsync(new RefreshTokenRequest(expiredRaw)));
+        Assert.Null(await service.RefreshTokenAsync(new RefreshTokenRequest(revokedRaw)));
+        Assert.Null(await service.RefreshTokenAsync(new RefreshTokenRequest("unknown-refresh-token")));
+    }
+
+    [Fact]
+    public async Task Logout_RevokesActiveTokenAndIsIdempotent()
+    {
+        await using var dbContext = CreateDbContext();
+        var service = CreateAuthService(dbContext);
+        await service.RegisterAsync(RegisterRequest("Logout", "User", "logout@example.com"));
+        var login = await service.LoginAsync(new LoginRequest("logout@example.com", "StrongPassword123!"));
+        var request = new RefreshTokenRequest(login!.RefreshToken);
+
+        await service.LogoutAsync(request);
+        await service.LogoutAsync(request);
+        await service.LogoutAsync(new RefreshTokenRequest("unknown-refresh-token"));
+
+        Assert.NotNull((await dbContext.RefreshTokens.SingleAsync()).RevokedAtUtc);
+        Assert.Null(await service.RefreshTokenAsync(request));
+    }
+
+    [Fact]
     public void CurrentUser_ResolvesAuthenticatedClaims()
     {
         var user = CreateUser();
@@ -159,6 +247,19 @@ public sealed class AuthenticationTests
         new TokenService(Options.Create(CreateJwtOptions()), TimeProvider.System),
         TimeProvider.System);
 
+    private static TokenService CreateTokenService() =>
+        new(Options.Create(CreateJwtOptions()), TimeProvider.System);
+
+    private static RefreshToken StoredToken(Guid userId, string hash, DateTime expiresAtUtc, DateTime? revokedAtUtc = null) => new()
+    {
+        Id = Guid.NewGuid(),
+        UserId = userId,
+        TokenHash = hash,
+        CreatedAtUtc = DateTime.UtcNow.AddDays(-2),
+        ExpiresAtUtc = expiresAtUtc,
+        RevokedAtUtc = revokedAtUtc
+    };
+
     private static RegisterRequest RegisterRequest(string firstName, string lastName, string email) =>
         new(firstName, lastName, email, "StrongPassword123!", "StrongPassword123!");
 
@@ -177,7 +278,8 @@ public sealed class AuthenticationTests
         Issuer = "TaskManagementApi.Tests",
         Audience = "TaskManagementApi.Tests.Client",
         Key = key,
-        AccessTokenExpirationMinutes = 15
+        AccessTokenExpirationMinutes = 15,
+        RefreshTokenExpirationDays = 7
     };
 
     private static TokenValidationParameters ValidationParameters(JwtOptions options) => new()

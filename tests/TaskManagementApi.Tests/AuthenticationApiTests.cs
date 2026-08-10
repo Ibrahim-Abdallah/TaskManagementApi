@@ -49,7 +49,7 @@ public sealed class AuthenticationApiTests(AuthenticationApiFactory factory)
     }
 
     [Fact]
-    public async Task Login_ValidCredentialsReturnAccessTokenAndExpiry()
+    public async Task Login_ValidCredentialsReturnAccessAndRefreshTokensAndExpiry()
     {
         Assert.Equal(HttpStatusCode.Created, (await RegisterAsync("login-success@example.com")).StatusCode);
 
@@ -58,8 +58,9 @@ public sealed class AuthenticationApiTests(AuthenticationApiFactory factory)
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.False(string.IsNullOrWhiteSpace(document.RootElement.GetProperty("accessToken").GetString()));
+        Assert.False(string.IsNullOrWhiteSpace(document.RootElement.GetProperty("refreshToken").GetString()));
         Assert.True(document.RootElement.GetProperty("expiresAtUtc").GetDateTime() > DateTime.UtcNow);
-        Assert.False(document.RootElement.TryGetProperty("refreshToken", out _));
+        Assert.False(document.RootElement.TryGetProperty("tokenHash", out _));
     }
 
     [Fact]
@@ -84,6 +85,66 @@ public sealed class AuthenticationApiTests(AuthenticationApiFactory factory)
         Assert.Equal(
             await invalidPassword.Content.ReadAsStringAsync(),
             await unknownEmail.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Refresh_ValidTokenRotatesAndOldTokenCannotBeReused()
+    {
+        Assert.Equal(HttpStatusCode.Created, (await RegisterAsync("refresh@example.com")).StatusCode);
+        var login = await LoginAsync("refresh@example.com", "StrongPassword123!");
+        var oldRefreshToken = await ReadRefreshTokenAsync(login);
+
+        var refreshed = await RefreshAsync(oldRefreshToken);
+
+        Assert.Equal(HttpStatusCode.OK, refreshed.StatusCode);
+        using var document = JsonDocument.Parse(await refreshed.Content.ReadAsStringAsync());
+        Assert.False(string.IsNullOrWhiteSpace(document.RootElement.GetProperty("accessToken").GetString()));
+        Assert.NotEqual(oldRefreshToken, document.RootElement.GetProperty("refreshToken").GetString());
+        var replay = await RefreshAsync(oldRefreshToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, replay.StatusCode);
+        Assert.Contains("Invalid refresh token.", await replay.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Logout_RevokesTokenAndSubsequentRefreshIsUnauthorized()
+    {
+        Assert.Equal(HttpStatusCode.Created, (await RegisterAsync("logout-api@example.com")).StatusCode);
+        var login = await LoginAsync("logout-api@example.com", "StrongPassword123!");
+        var refreshToken = await ReadRefreshTokenAsync(login);
+
+        var logout = await _client.PostAsJsonAsync("/api/auth/logout", new { RefreshToken = refreshToken });
+        var refresh = await RefreshAsync(refreshToken);
+
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, refresh.StatusCode);
+    }
+
+    [Fact]
+    public async Task Logout_UnknownAndAlreadyRevokedTokensReturnNoContent()
+    {
+        var unknownLogout = await _client.PostAsJsonAsync(
+            "/api/auth/logout",
+            new { RefreshToken = "unknown-refresh-token" });
+        Assert.Equal(HttpStatusCode.NoContent, unknownLogout.StatusCode);
+
+        Assert.Equal(HttpStatusCode.Created, (await RegisterAsync("logout-idempotent@example.com")).StatusCode);
+        var login = await LoginAsync("logout-idempotent@example.com", "StrongPassword123!");
+        var refreshToken = await ReadRefreshTokenAsync(login);
+
+        var firstLogout = await _client.PostAsJsonAsync("/api/auth/logout", new { RefreshToken = refreshToken });
+        var repeatedLogout = await _client.PostAsJsonAsync("/api/auth/logout", new { RefreshToken = refreshToken });
+
+        Assert.Equal(HttpStatusCode.NoContent, firstLogout.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, repeatedLogout.StatusCode);
+    }
+
+    [Fact]
+    public async Task Refresh_UnknownTokenReturnsGenericUnauthorizedResponse()
+    {
+        var response = await RefreshAsync("unknown-refresh-token");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Contains("Invalid refresh token.", await response.Content.ReadAsStringAsync());
     }
 
     [Fact]
@@ -113,6 +174,16 @@ public sealed class AuthenticationApiTests(AuthenticationApiFactory factory)
 
     private Task<HttpResponseMessage> LoginAsync(string email, string password) =>
         _client.PostAsJsonAsync("/api/auth/login", new { Email = email, Password = password });
+
+    private Task<HttpResponseMessage> RefreshAsync(string refreshToken) =>
+        _client.PostAsJsonAsync("/api/auth/refresh-token", new { RefreshToken = refreshToken });
+
+    private static async Task<string> ReadRefreshTokenAsync(HttpResponseMessage response)
+    {
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.GetProperty("refreshToken").GetString()!;
+    }
 }
 
 public sealed class AuthenticationApiFactory : WebApplicationFactory<Program>
@@ -126,6 +197,7 @@ public sealed class AuthenticationApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Jwt:Audience", "TaskManagementApi.IntegrationTests.Client");
         builder.UseSetting("Jwt:Key", SigningKey);
         builder.UseSetting("Jwt:AccessTokenExpirationMinutes", "15");
+        builder.UseSetting("Jwt:RefreshTokenExpirationDays", "7");
         builder.ConfigureLogging(logging => logging.ClearProviders());
         builder.ConfigureServices(services =>
         {

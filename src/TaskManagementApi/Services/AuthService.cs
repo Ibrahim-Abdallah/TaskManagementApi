@@ -71,12 +71,76 @@ public sealed class AuthService(
         if (verification == PasswordVerificationResult.SuccessRehashNeeded)
         {
             user.PasswordHash = passwordHasher.HashPassword(user, request.Password);
-            await dbContext.SaveChangesAsync(cancellationToken);
         }
 
-        var token = tokenService.CreateAccessToken(user);
-        return new AuthResponse(token.AccessToken, token.ExpiresAtUtc);
+        var response = IssueTokens(user);
+        await dbContext.SaveChangesAsync(cancellationToken);
+        return response;
     }
+
+    public async Task<AuthResponse?> RefreshTokenAsync(
+        RefreshTokenRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var tokenHash = tokenService.HashRefreshToken(request.RefreshToken);
+        var storedToken = await dbContext.RefreshTokens
+            .Include(token => token.User)
+            .SingleOrDefaultAsync(token => token.TokenHash == tokenHash, cancellationToken);
+        var now = timeProvider.GetUtcNow().UtcDateTime;
+        if (storedToken is null || storedToken.RevokedAtUtc is not null || storedToken.ExpiresAtUtc <= now)
+        {
+            return null;
+        }
+
+        var accessToken = tokenService.CreateAccessToken(storedToken.User);
+        var generatedRefreshToken = tokenService.CreateRefreshToken();
+        var replacement = CreateRefreshTokenEntity(storedToken.UserId, generatedRefreshToken, now);
+
+        storedToken.RevokedAtUtc = now;
+        storedToken.ReplacedByTokenId = replacement.Id;
+        dbContext.RefreshTokens.Add(replacement);
+        await dbContext.SaveChangesAsync(cancellationToken);
+
+        return new AuthResponse(accessToken.AccessToken, generatedRefreshToken.Token, accessToken.ExpiresAtUtc);
+    }
+
+    public async Task LogoutAsync(RefreshTokenRequest request, CancellationToken cancellationToken = default)
+    {
+        var tokenHash = tokenService.HashRefreshToken(request.RefreshToken);
+        var storedToken = await dbContext.RefreshTokens
+            .SingleOrDefaultAsync(token => token.TokenHash == tokenHash, cancellationToken);
+        var now = timeProvider.GetUtcNow().UtcDateTime;
+        if (storedToken is null || storedToken.RevokedAtUtc is not null || storedToken.ExpiresAtUtc <= now)
+        {
+            return;
+        }
+
+        storedToken.RevokedAtUtc = now;
+        await dbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    private AuthResponse IssueTokens(User user)
+    {
+        var accessToken = tokenService.CreateAccessToken(user);
+        var generatedRefreshToken = tokenService.CreateRefreshToken();
+        dbContext.RefreshTokens.Add(CreateRefreshTokenEntity(
+            user.Id,
+            generatedRefreshToken,
+            timeProvider.GetUtcNow().UtcDateTime));
+        return new AuthResponse(accessToken.AccessToken, generatedRefreshToken.Token, accessToken.ExpiresAtUtc);
+    }
+
+    private static RefreshToken CreateRefreshTokenEntity(
+        Guid userId,
+        GeneratedRefreshToken token,
+        DateTime createdAtUtc) => new()
+    {
+        Id = Guid.NewGuid(),
+        UserId = userId,
+        TokenHash = token.TokenHash,
+        CreatedAtUtc = createdAtUtc,
+        ExpiresAtUtc = token.ExpiresAtUtc
+    };
 
     private static string NormalizeEmail(string email) => email.Trim().ToUpperInvariant();
 }
