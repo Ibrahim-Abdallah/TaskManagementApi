@@ -56,6 +56,8 @@ builder.Services.AddOptions<JwtOptions>()
     .Validate(options => Encoding.UTF8.GetByteCount(options.Key) >= JwtOptions.MinimumKeyLengthBytes,
         $"JWT signing key must be at least {JwtOptions.MinimumKeyLengthBytes} bytes.")
     .ValidateOnStart();
+builder.Services.Configure<AdminSeedOptions>(
+    builder.Configuration.GetSection(AdminSeedOptions.SectionName));
 
 var jwtOptions = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -80,6 +82,8 @@ builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<ITokenService, TokenService>();
 builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
 builder.Services.AddScoped<ITaskService, TaskService>();
+builder.Services.AddScoped<IAdminService, AdminService>();
+builder.Services.AddScoped<AdminSeeder>();
 builder.Services.AddValidatorsFromAssemblyContaining<Program>();
 
 var app = builder.Build();
@@ -88,6 +92,12 @@ if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
     app.MapScalarApiReference();
+
+    if (app.Configuration.GetValue<bool>($"{AdminSeedOptions.SectionName}:Enabled"))
+    {
+        await using var scope = app.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<AdminSeeder>().SeedAsync();
+    }
 }
 
 app.UseHttpsRedirection();
