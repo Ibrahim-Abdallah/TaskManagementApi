@@ -1,5 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -38,4 +39,14 @@ public sealed class TokenService(IOptions<JwtOptions> options, TimeProvider time
 
         return new TokenResult(new JwtSecurityTokenHandler().WriteToken(token), expiresAtUtc);
     }
+
+    public GeneratedRefreshToken CreateRefreshToken()
+    {
+        var rawToken = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(64));
+        var expiresAtUtc = timeProvider.GetUtcNow().UtcDateTime.AddDays(_options.RefreshTokenExpirationDays);
+        return new GeneratedRefreshToken(rawToken, HashRefreshToken(rawToken), expiresAtUtc);
+    }
+
+    public string HashRefreshToken(string rawToken) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken)));
 }
