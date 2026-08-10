@@ -161,6 +161,12 @@ public sealed class AuthenticationApiTests(AuthenticationApiFactory factory)
         Assert.Equal("http", bearer.GetProperty("type").GetString());
         Assert.Equal("bearer", bearer.GetProperty("scheme").GetString());
         Assert.Equal("JWT", bearer.GetProperty("bearerFormat").GetString());
+        var taskGet = document.RootElement
+            .GetProperty("paths")
+            .GetProperty("/api/tasks")
+            .GetProperty("get");
+        Assert.True(taskGet.TryGetProperty("security", out var security));
+        Assert.Contains(security.EnumerateArray(), requirement => requirement.TryGetProperty("Bearer", out _));
     }
 
     private Task<HttpResponseMessage> RegisterAsync(string email) => _client.PostAsJsonAsync("/api/auth/register", new
