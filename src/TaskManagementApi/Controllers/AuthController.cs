@@ -1,4 +1,5 @@
 using FluentValidation;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using TaskManagementApi.DTOs.Auth;
 using TaskManagementApi.Interfaces;
@@ -6,6 +7,7 @@ using TaskManagementApi.Interfaces;
 namespace TaskManagementApi.Controllers;
 
 [ApiController]
+[AllowAnonymous]
 [Route("api/auth")]
 public sealed class AuthController(IAuthService authService) : ControllerBase
 {
