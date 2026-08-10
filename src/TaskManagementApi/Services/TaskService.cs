@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using TaskManagementApi.Common.Pagination;
 using TaskManagementApi.Data;
 using TaskManagementApi.DTOs.Tasks;
 using TaskManagementApi.Entities;
@@ -12,23 +13,70 @@ public sealed class TaskService(
     ICurrentUserService currentUserService,
     TimeProvider timeProvider) : ITaskService
 {
-    public async Task<IReadOnlyList<TaskResponse>> GetAllAsync(CancellationToken cancellationToken = default)
+    public async Task<PagedResponse<TaskResponse>> GetAllAsync(
+        TaskQueryParameters query,
+        CancellationToken cancellationToken = default)
     {
         var currentUserId = GetCurrentUserId();
-        return await dbContext.TaskItems
+        var tasks = dbContext.TaskItems
             .AsNoTracking()
-            .Where(task => task.UserId == currentUserId)
-            .OrderByDescending(task => task.CreatedAtUtc)
-            .ThenBy(task => task.Id)
-            .Select(task => new TaskResponse(
-                task.Id,
-                task.Title,
-                task.Description,
-                task.Status,
-                task.DueDateUtc,
-                task.CreatedAtUtc,
-                task.UpdatedAtUtc))
-            .ToListAsync(cancellationToken);
+            .Where(task => task.UserId == currentUserId);
+
+        if (query.Status.HasValue)
+            tasks = tasks.Where(task => task.Status == query.Status.Value);
+        if (query.DueAfter.HasValue)
+            tasks = tasks.Where(task => task.DueDateUtc >= query.DueAfter.Value);
+        if (query.DueBefore.HasValue)
+            tasks = tasks.Where(task => task.DueDateUtc <= query.DueBefore.Value);
+
+        var search = query.Search?.Trim();
+        if (!string.IsNullOrEmpty(search))
+            tasks = tasks.Where(task => task.Title.Contains(search) ||
+                (task.Description != null && task.Description.Contains(search)));
+
+        var totalCount = await tasks.CountAsync(cancellationToken);
+        var offset = ((long)query.PageNumber - 1) * query.PageSize;
+        IReadOnlyList<TaskResponse> items;
+        if (offset >= totalCount)
+        {
+            items = [];
+        }
+        else
+        {
+            var ascending = query.SortDirection.Equals("asc", StringComparison.OrdinalIgnoreCase);
+            var orderedTasks = query.SortBy.ToLowerInvariant() switch
+            {
+                "createdat" => ascending
+                    ? tasks.OrderBy(task => task.CreatedAtUtc).ThenBy(task => task.Id)
+                    : tasks.OrderByDescending(task => task.CreatedAtUtc).ThenBy(task => task.Id),
+                "duedate" => ascending
+                    ? tasks.OrderBy(task => task.DueDateUtc).ThenBy(task => task.Id)
+                    : tasks.OrderByDescending(task => task.DueDateUtc).ThenBy(task => task.Id),
+                "title" => ascending
+                    ? tasks.OrderBy(task => task.Title).ThenBy(task => task.Id)
+                    : tasks.OrderByDescending(task => task.Title).ThenBy(task => task.Id),
+                "status" => ascending
+                    ? tasks.OrderBy(task => task.Status).ThenBy(task => task.Id)
+                    : tasks.OrderByDescending(task => task.Status).ThenBy(task => task.Id),
+                _ => throw new ArgumentException("Unsupported sort field.", nameof(query))
+            };
+
+            items = await orderedTasks
+                .Skip((int)offset)
+                .Take(query.PageSize)
+                .Select(task => new TaskResponse(
+                    task.Id,
+                    task.Title,
+                    task.Description,
+                    task.Status,
+                    task.DueDateUtc,
+                    task.CreatedAtUtc,
+                    task.UpdatedAtUtc))
+                .ToListAsync(cancellationToken);
+        }
+
+        var totalPages = totalCount == 0 ? 0 : (int)Math.Ceiling(totalCount / (double)query.PageSize);
+        return new PagedResponse<TaskResponse>(items, query.PageNumber, query.PageSize, totalCount, totalPages);
     }
 
     public async Task<TaskResponse?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)

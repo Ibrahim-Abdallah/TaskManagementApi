@@ -39,9 +39,9 @@ public sealed class TaskServiceTests
         dbContext.TaskItems.AddRange(older, newer, Task(Guid.NewGuid(), "Other", FixedUtc.AddHours(1)));
         await dbContext.SaveChangesAsync();
 
-        var responses = await CreateService(dbContext, userId).GetAllAsync();
+        var response = await CreateService(dbContext, userId).GetAllAsync(new TaskQueryParameters());
 
-        Assert.Equal(new[] { newer.Id, older.Id }, responses.Select(task => task.Id));
+        Assert.Equal(new[] { newer.Id, older.Id }, response.Items.Select(task => task.Id));
     }
 
     [Fact]
@@ -51,9 +51,11 @@ public sealed class TaskServiceTests
         dbContext.TaskItems.Add(Task(Guid.NewGuid(), "Other"));
         await dbContext.SaveChangesAsync();
 
-        var responses = await CreateService(dbContext, Guid.NewGuid()).GetAllAsync();
+        var response = await CreateService(dbContext, Guid.NewGuid()).GetAllAsync(new TaskQueryParameters());
 
-        Assert.Empty(responses);
+        Assert.Empty(response.Items);
+        Assert.Equal(0, response.TotalCount);
+        Assert.Equal(0, response.TotalPages);
     }
 
     [Fact]
