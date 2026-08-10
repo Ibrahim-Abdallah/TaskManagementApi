@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using TaskManagementApi.DTOs.Tasks;
 using TaskManagementApi.Interfaces;
+using TaskManagementApi.Common.Pagination;
 
 namespace TaskManagementApi.Controllers;
 
@@ -12,9 +13,20 @@ namespace TaskManagementApi.Controllers;
 public sealed class TasksController(ITaskService taskService) : ControllerBase
 {
     [HttpGet]
-    [ProducesResponseType<IReadOnlyList<TaskResponse>>(StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<TaskResponse>>> GetAll(CancellationToken cancellationToken) =>
-        Ok(await taskService.GetAllAsync(cancellationToken));
+    [ProducesResponseType<PagedResponse<TaskResponse>>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<PagedResponse<TaskResponse>>> GetAll(
+        [FromQuery] TaskQueryParameters query,
+        IValidator<TaskQueryParameters> validator,
+        CancellationToken cancellationToken)
+    {
+        var validation = await validator.ValidateAsync(query, cancellationToken);
+        if (!validation.IsValid)
+        {
+            return ValidationProblem(new ValidationProblemDetails(validation.ToDictionary()));
+        }
+
+        return Ok(await taskService.GetAllAsync(query, cancellationToken));
+    }
 
     [HttpGet("{id:guid}")]
     [ProducesResponseType<TaskResponse>(StatusCodes.Status200OK)]
