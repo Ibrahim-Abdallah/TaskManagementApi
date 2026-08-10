@@ -5,6 +5,7 @@ namespace TaskManagementApi.Configuration;
 public sealed class JwtOptions
 {
     public const string SectionName = "Jwt";
+    public const int MinimumKeyLengthBytes = 32;
 
     [Required]
     public string Issuer { get; init; } = string.Empty;
