@@ -8,6 +8,7 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using Scalar.AspNetCore;
 using TaskManagementApi.Configuration;
+using TaskManagementApi.Common.Errors;
 using TaskManagementApi.Data;
 using TaskManagementApi.Entities;
 using TaskManagementApi.Interfaces;
@@ -16,6 +17,10 @@ using TaskManagementApi.Services;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
+builder.Services.AddProblemDetails(options =>
+    options.CustomizeProblemDetails = context =>
+        context.ProblemDetails.Extensions["traceId"] = context.HttpContext.TraceIdentifier);
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddOpenApi(options =>
 {
     options.AddDocumentTransformer((document, _, _) =>
@@ -87,6 +92,17 @@ builder.Services.AddScoped<AdminSeeder>();
 builder.Services.AddValidatorsFromAssemblyContaining<Program>();
 
 var app = builder.Build();
+
+app.UseExceptionHandler();
+app.UseStatusCodePages(async statusCodeContext =>
+{
+    var problemDetailsService = statusCodeContext.HttpContext.RequestServices
+        .GetRequiredService<IProblemDetailsService>();
+    await problemDetailsService.WriteAsync(new ProblemDetailsContext
+    {
+        HttpContext = statusCodeContext.HttpContext
+    });
+});
 
 if (app.Environment.IsDevelopment())
 {

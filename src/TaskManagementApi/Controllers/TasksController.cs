@@ -13,7 +13,12 @@ namespace TaskManagementApi.Controllers;
 public sealed class TasksController(ITaskService taskService) : ControllerBase
 {
     [HttpGet]
+    [EndpointSummary("List tasks")]
+    [EndpointDescription("Returns a filtered, sorted, paginated list of the authenticated user's tasks.")]
     [ProducesResponseType<PagedResponse<TaskResponse>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
     public async Task<ActionResult<PagedResponse<TaskResponse>>> GetAll(
         [FromQuery] TaskQueryParameters query,
         IValidator<TaskQueryParameters> validator,
@@ -29,8 +34,12 @@ public sealed class TasksController(ITaskService taskService) : ControllerBase
     }
 
     [HttpGet("{id:guid}")]
+    [EndpointSummary("Get a task")]
+    [EndpointDescription("Returns an owned task. Missing and other users' tasks both return 404.")]
     [ProducesResponseType<TaskResponse>(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
     public async Task<ActionResult<TaskResponse>> GetById(Guid id, CancellationToken cancellationToken)
     {
         var task = await taskService.GetByIdAsync(id, cancellationToken);
@@ -38,7 +47,12 @@ public sealed class TasksController(ITaskService taskService) : ControllerBase
     }
 
     [HttpPost]
+    [EndpointSummary("Create a task")]
+    [EndpointDescription("Creates a task owned by the authenticated user.")]
     [ProducesResponseType<TaskResponse>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
     public async Task<ActionResult<TaskResponse>> Create(
         CreateTaskRequest request,
         IValidator<CreateTaskRequest> validator,
@@ -55,8 +69,13 @@ public sealed class TasksController(ITaskService taskService) : ControllerBase
     }
 
     [HttpPut("{id:guid}")]
+    [EndpointSummary("Update a task")]
+    [EndpointDescription("Updates an owned task. Missing and other users' tasks both return 404.")]
     [ProducesResponseType<TaskResponse>(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
     public async Task<ActionResult<TaskResponse>> Update(
         Guid id,
         UpdateTaskRequest request,
@@ -74,8 +93,12 @@ public sealed class TasksController(ITaskService taskService) : ControllerBase
     }
 
     [HttpDelete("{id:guid}")]
+    [EndpointSummary("Delete a task")]
+    [EndpointDescription("Deletes an owned task. Missing and other users' tasks both return 404.")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken) =>
         await taskService.DeleteAsync(id, cancellationToken) ? NoContent() : NotFound();
 }
