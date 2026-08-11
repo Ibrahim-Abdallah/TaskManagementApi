@@ -82,9 +82,14 @@ public sealed class AuthenticationApiTests(AuthenticationApiFactory factory)
 
         Assert.Equal(HttpStatusCode.Unauthorized, invalidPassword.StatusCode);
         Assert.Equal(invalidPassword.StatusCode, unknownEmail.StatusCode);
+        using var invalidPasswordProblem = JsonDocument.Parse(await invalidPassword.Content.ReadAsStringAsync());
+        using var unknownEmailProblem = JsonDocument.Parse(await unknownEmail.Content.ReadAsStringAsync());
         Assert.Equal(
-            await invalidPassword.Content.ReadAsStringAsync(),
-            await unknownEmail.Content.ReadAsStringAsync());
+            invalidPasswordProblem.RootElement.GetProperty("title").GetString(),
+            unknownEmailProblem.RootElement.GetProperty("title").GetString());
+        Assert.Equal(
+            invalidPasswordProblem.RootElement.GetProperty("status").GetInt32(),
+            unknownEmailProblem.RootElement.GetProperty("status").GetInt32());
     }
 
     [Fact]

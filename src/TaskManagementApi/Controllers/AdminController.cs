@@ -14,7 +14,13 @@ namespace TaskManagementApi.Controllers;
 public sealed class AdminController(IAdminService adminService) : ControllerBase
 {
     [HttpGet("users")]
+    [EndpointSummary("List users")]
+    [EndpointDescription("Returns a paginated user list. Requires the Admin role.")]
     [ProducesResponseType<PagedResponse<UserResponse>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
     public async Task<ActionResult<PagedResponse<UserResponse>>> GetUsers(
         [FromQuery] AdminUsersQueryParameters query,
         IValidator<AdminUsersQueryParameters> validator,
