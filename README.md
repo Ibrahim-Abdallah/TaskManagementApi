@@ -200,4 +200,26 @@ The suite covers foundational configuration and persistence, registration/login,
 
 ## Screenshots
 
-No screenshots are fabricated or checked in for this phase. See [`screenshots/README.md`](screenshots/README.md) for the planned Scalar/OpenAPI captures.
+### API Overview
+
+Scalar provides interactive OpenAPI documentation for the authentication, task-management, and administration endpoints.
+
+![Scalar API overview](screenshots/scalar-overview.png)
+
+### JWT-Authenticated Request
+
+Protected endpoints use JWT Bearer authentication. The token is masked in the screenshot.
+
+![JWT-authenticated task request](screenshots/jwt-authenticated-request.png)
+
+### Task Pagination and Sorting
+
+Task queries support pagination, filtering, search, and explicit-field sorting while remaining scoped to the authenticated user.
+
+![Task pagination and sorting](screenshots/task-query-pagination.png)
+
+### Admin User Listing
+
+The Admin-only endpoint returns paginated user DTOs without exposing passwords or token data.
+
+![Admin users endpoint](screenshots/admin-users-endpoint.png)
